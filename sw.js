@@ -6,9 +6,15 @@ self.addEventListener('fetch', e => {
   const u = new URL(e.request.url);
   if (e.request.method !== 'GET' || u.origin !== location.origin) return;   // Dropbox e.d.: altijd rechtstreeks
   if (u.search.includes('code=')) return;                                     // terugkeer na aanmelden
+  // De app zelf (pagina, app.js, app.css): eerst het netwerk, zodat een nieuwe versie bij de eerste herlaadbeurt verschijnt;
+  // offline (of na 4 s zonder antwoord) de bewaarde kopie. Lettertypes en pdf.js: eerst de kopie.
+  const app = e.request.mode === 'navigate' || /\/(index\.html|app\.js|app\.css)?$/.test(u.pathname);
   e.respondWith(caches.open(VERSIE).then(async c => {
     const raak = await c.match(e.request, { ignoreSearch: true });
-    const net = fetch(e.request).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; }).catch(() => raak);
-    return raak ?? net;
+    const net = fetch(app ? new Request(u.href, { cache: 'no-cache', credentials: 'same-origin' }) : e.request).then(r => { if (r.ok) c.put(e.request, r.clone()); return r; });
+    if (!app) return raak ?? net.catch(() => raak);
+    if (!raak) return net;
+    net.catch(() => {});
+    return Promise.race([net.catch(() => raak), new Promise(ok => setTimeout(() => ok(raak), 4000))]);
   }));
 });
